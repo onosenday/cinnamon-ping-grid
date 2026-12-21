@@ -1,0 +1,141 @@
+{
+    "layout": {
+        "type": "layout",
+        "pages": ["page-sites", "page-view"],
+        "page-sites": {
+            "type": "page",
+            "title": "Sitios",
+            "sections": ["sec-sites", "sec-check"]
+        },
+        "page-view": {
+            "type": "page",
+            "title": "Aspecto",
+            "sections": ["sec-layout", "sec-look"]
+        },
+        "sec-sites": {
+            "type": "section",
+            "title": "Sitios a comprobar",
+            "keys": ["sites", "sites-help"]
+        },
+        "sec-check": {
+            "type": "section",
+            "title": "Comprobación",
+            "keys": ["interval", "timeout", "startup-delay", "notify", "refresh-now"]
+        },
+        "sec-layout": {
+            "type": "section",
+            "title": "Disposición",
+            "keys": ["orientation", "columns"]
+        },
+        "sec-look": {
+            "type": "section",
+            "title": "Presentación",
+            "keys": ["title", "show-host", "show-latency", "scale"]
+        }
+    },
+
+    "sites": {
+        "type": "list",
+        "description": "Sitios",
+        "columns": [
+            {"id": "enabled", "title": "Activo", "type": "boolean", "default": true, "align": 0.5},
+            {"id": "name", "title": "Nombre", "type": "string", "default": ""},
+            {"id": "host", "title": "IP, host o URL", "type": "string", "default": ""},
+            {"id": "port", "title": "Puerto (0 = ping)", "type": "integer", "default": 0, "min": 0, "max": 65535, "align": 1.0}
+        ],
+        "default": [
+            {"enabled": true, "name": "Router", "host": "192.168.1.1", "port": 0},
+            {"enabled": true, "name": "DNS Cloudflare", "host": "1.1.1.1", "port": 0},
+            {"enabled": true, "name": "Google", "host": "https://www.google.com", "port": 0}
+        ]
+    },
+    "sites-help": {
+        "type": "label",
+        "description": "Sin puerto se hace ping ICMP. Con puerto, o con una URL http/https, se comprueba que el puerto TCP acepta conexiones (la URL usa su puerto o el 80/443)."
+    },
+    "interval": {
+        "type": "spinbutton",
+        "default": 5,
+        "min": 1,
+        "max": 1440,
+        "step": 1,
+        "units": "minutos",
+        "description": "Comprobar cada"
+    },
+    "timeout": {
+        "type": "spinbutton",
+        "default": 3,
+        "min": 1,
+        "max": 30,
+        "step": 1,
+        "units": "segundos",
+        "description": "Tiempo de espera por sitio"
+    },
+    "startup-delay": {
+        "type": "spinbutton",
+        "default": 10,
+        "min": 0,
+        "max": 300,
+        "step": 1,
+        "units": "segundos",
+        "description": "Espera antes de la primera comprobación",
+        "tooltip": "Para no competir con el arranque del escritorio."
+    },
+    "notify": {
+        "type": "switch",
+        "default": false,
+        "description": "Notificar cuando un sitio cambia de estado"
+    },
+    "refresh-now": {
+        "type": "button",
+        "description": "Comprobar ahora",
+        "callback": "refreshNow"
+    },
+
+    "orientation": {
+        "type": "combobox",
+        "default": "vertical",
+        "description": "Orientación",
+        "options": {
+            "Vertical": "vertical",
+            "Horizontal": "horizontal",
+            "Rejilla (N columnas)": "grid"
+        }
+    },
+    "columns": {
+        "type": "spinbutton",
+        "default": 3,
+        "min": 1,
+        "max": 20,
+        "step": 1,
+        "units": "columnas",
+        "description": "Columnas (N)",
+        "tooltip": "Las filas (M) salen del número de sitios: M = sitios / N, redondeado hacia arriba.",
+        "dependency": "orientation=grid"
+    },
+    "title": {
+        "type": "entry",
+        "default": "",
+        "description": "Título (vacío = sin título)"
+    },
+    "show-host": {
+        "type": "switch",
+        "default": false,
+        "description": "Mostrar la IP o URL bajo el nombre"
+    },
+    "show-latency": {
+        "type": "switch",
+        "default": true,
+        "description": "Mostrar la latencia"
+    },
+    "scale": {
+        "type": "spinbutton",
+        "default": 1.0,
+        "min": 0.5,
+        "max": 3.0,
+        "step": 0.1,
+        "digits": 1,
+        "units": "×",
+        "description": "Tamaño"
+    }
+}
