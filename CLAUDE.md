@@ -25,4 +25,11 @@ gdbus call --session --dest org.Cinnamon --object-path /org/Cinnamon --method or
 - Antes de publicar, desde un clon de `cinnamon-spices-desklets`: `./cinnamon-spices-makepot ping-grid@onosenday` (regenera el `.pot`; las traducciones se actualizan con `msgmerge`) y `./validate-spice ping-grid@onosenday`. Ambos necesitan `polib` y `pillow`.
 - Los `.mo` no se versionan: Spices los compila al instalar.
 
+## Publicación
+
+- Repo de desarrollo: https://github.com/onosenday/cinnamon-ping-grid (remoto `origin` con el alias SSH `github-onosenday`).
+- Spices: PR https://github.com/linuxmint/cinnamon-spices-desklets/pull/1994 desde la rama `ping-grid-new` del fork `onosenday/cinnamon-spices-desklets`.
+- Para una versión nueva: subir `version` en `metadata.json`, clonar el fork (`git clone --filter=blob:none --sparse`), crear una rama desde `master` de upstream, copiar la carpeta `ping-grid@onosenday/`, pasar `validate-spice` y abrir un PR titulado `ping-grid@onosenday: <cambio>`.
+- En los PR de quien contribuye por primera vez, los workflows esperan a que un mantenedor los apruebe (`action_required`). El `startup_failure` de `pull_request_target` sale en todos los PR del repo y no depende de nosotros.
+
 Nivel de tests: B
