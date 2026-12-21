@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "server",
+  "dolt_database": "cinnamon_ping_grid",
+  "project_id": "6452557f-ed55-49b8-b995-f32c00c2d40a"
+}
