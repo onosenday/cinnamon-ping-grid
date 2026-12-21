@@ -1,16 +1,18 @@
 // Ping Grid: lista de sitios con su estado, comprobado de forma asíncrona.
-// Sin puerto -> ping ICMP (/usr/bin/ping). Con puerto o URL http(s) -> conexión TCP.
+// Sin puerto -> ping ICMP (ping del sistema). Con puerto o URL http(s) -> conexión TCP.
 
 const Gio = imports.gi.Gio;
 const GLib = imports.gi.GLib;
 const St = imports.gi.St;
 const Clutter = imports.gi.Clutter;
+const Gettext = imports.gettext;
 
 const Desklet = imports.ui.desklet;
 const Settings = imports.ui.settings;
 const Tooltips = imports.ui.tooltips;
 const Main = imports.ui.main;
 
+const UUID = 'ping-grid@onosenday';
 const MAX_PARALLEL = 8;          // comprobaciones simultáneas como máximo
 const DEFAULT_PORTS = {http: 80, https: 443};
 
@@ -18,7 +20,78 @@ const STATE_PENDING = 'pending';
 const STATE_UP = 'up';
 const STATE_DOWN = 'down';
 
-// Devuelve {host, port} a partir de la columna host (IP, nombre o URL) y la columna puerto.
+Gettext.bindtextdomain(UUID, GLib.get_home_dir() + '/.local/share/locale');
+
+// Catálogo del idioma elegido en la configuración; null = idioma del sistema (gettext).
+// Cada instancia tiene el suyo y lo activa con _useCatalog() antes de generar textos.
+let currentCatalog = null;
+
+function _(str) {
+    if (currentCatalog)
+        return currentCatalog.get(str) || str;
+    return Gettext.dgettext(UUID, str);
+}
+
+// Lector mínimo de .po (sin plurales ni contexto, que este desklet no usa).
+function parsePo(text) {
+    let catalog = new Map();
+    let id = null, str = null, mode = null;
+    let unquote = s => {
+        try {
+            return JSON.parse(s);
+        } catch (e) {
+            return s.replace(/^"|"$/g, '');
+        }
+    };
+    let flush = () => {
+        if (id && str)
+            catalog.set(id, str);
+        id = str = mode = null;
+    };
+    for (let raw of text.split('\n')) {
+        let line = raw.trim();
+        if (line.startsWith('msgid ')) {
+            flush();
+            id = unquote(line.slice(6));
+            mode = 'id';
+        } else if (line.startsWith('msgstr ')) {
+            str = unquote(line.slice(7));
+            mode = 'str';
+        } else if (line.startsWith('"')) {
+            if (mode === 'id')
+                id += unquote(line);
+            else if (mode === 'str')
+                str += unquote(line);
+        }
+    }
+    flush();
+    return catalog;
+}
+
+// Carga asíncrona del catálogo: callback(null) = gettext del sistema; Map vacío = inglés.
+function loadCatalog(deskletPath, lang, cancellable, callback) {
+    if (!lang || lang === 'auto') {
+        callback(null);
+        return;
+    }
+    if (lang === 'en') {
+        callback(new Map());
+        return;
+    }
+    let file = Gio.File.new_for_path(`${deskletPath}/po/${lang}.po`);
+    file.load_contents_async(cancellable, (f, res) => {
+        try {
+            let [, bytes] = f.load_contents_finish(res);
+            callback(parsePo(new TextDecoder().decode(bytes)));
+        } catch (e) {
+            if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                global.logWarning(`${UUID}: cannot load translation '${lang}': ${e.message}`);
+            callback(null);
+        }
+    });
+}
+
+// Devuelve {host, port, error} a partir de la columna host (IP, nombre o URL) y la columna puerto.
 function parseTarget(rawHost, rawPort) {
     let host = (rawHost || '').trim();
     let port = parseInt(rawPort, 10) || 0;
@@ -31,16 +104,21 @@ function parseTarget(rawHost, rawPort) {
             if (!port)
                 port = uri.get_port() > 0 ? uri.get_port() : (DEFAULT_PORTS[scheme] || 0);
         } catch (e) {
-            return {host: '', port: 0, error: 'URL no válida'};
+            return {host: '', port: 0, error: () => _('Invalid URL')};
         }
     }
     // IPv6 entre corchetes sin esquema: [::1]
     host = host.replace(/^\[(.*)\]$/, '$1');
     if (!host)
-        return {host: '', port: 0, error: 'Sin host'};
+        return {host: '', port: 0, error: () => _('No host')};
     if (port < 0 || port > 65535)
-        return {host: '', port: 0, error: 'Puerto no válido'};
+        return {host: '', port: 0, error: () => _('Invalid port')};
     return {host, port, error: null};
+}
+
+// Un detalle es una función que devuelve el texto: se traduce al pintar, en el idioma vigente.
+function detailText(detail) {
+    return detail ? detail() : '';
 }
 
 class PingGridDesklet extends Desklet.Desklet {
@@ -62,6 +140,7 @@ class PingGridDesklet extends Desklet.Desklet {
         this.settings.bind('timeout', 'timeout');
         this.settings.bind('startup-delay', 'startupDelay');
         this.settings.bind('notify', 'notify');
+        this.settings.bind('language', 'language', this._onLanguageChanged);
         this.settings.bind('orientation', 'orientation', this._rebuild);
         this.settings.bind('columns', 'columns', this._rebuild);
         this.settings.bind('title', 'title', this._rebuild);
@@ -69,9 +148,9 @@ class PingGridDesklet extends Desklet.Desklet {
         this.settings.bind('show-latency', 'showLatency', this._rebuild);
         this.settings.bind('scale', 'scale', this._rebuild);
 
-        this.setHeader('Ping Grid');
+        this._catalog = null;
         this._loadSites();
-        this._rebuild();
+        this._onLanguageChanged();
     }
 
     // ---- Ciclo de vida -------------------------------------------------
@@ -101,6 +180,21 @@ class PingGridDesklet extends Desklet.Desklet {
 
     // ---- Configuración -------------------------------------------------
 
+    _onLanguageChanged() {
+        loadCatalog(this.metadata.path, this.language, this._cancellable, catalog => {
+            if (this._cancellable.is_cancelled())
+                return;
+            this._catalog = catalog;
+            this._useCatalog();
+            this.setHeader(_('Ping Grid'));
+            this._rebuild();
+        });
+    }
+
+    _useCatalog() {
+        currentCatalog = this._catalog;
+    }
+
     _loadSites() {
         let old = new Map(this._items.map(i => [this._key(i.site), i]));
         this._items = (this.sites || [])
@@ -112,7 +206,7 @@ class PingGridDesklet extends Desklet.Desklet {
                     target: parseTarget(site.host, site.port),
                     state: prev ? prev.state : STATE_PENDING,
                     latency: prev ? prev.latency : null,
-                    detail: prev ? prev.detail : 'Pendiente',
+                    detail: prev ? prev.detail : () => _('Pending'),
                     checkedAt: prev ? prev.checkedAt : null,
                     actors: null,
                 };
@@ -163,13 +257,13 @@ class PingGridDesklet extends Desklet.Desklet {
     // ---- Interfaz ------------------------------------------------------
 
     _rebuild() {
+        this._useCatalog();
         let scale = this.scale || 1;
         let box = new St.BoxLayout({vertical: true, style_class: 'ping-grid-main',
             style: `font-size: ${(10 * scale).toFixed(1)}pt;`});
 
-        if (this.title) {
+        if (this.title)
             box.add_actor(new St.Label({text: this.title, style_class: 'ping-grid-title'}));
-        }
 
         let layout = new Clutter.GridLayout();
         let grid = new St.Widget({layout_manager: layout, style_class: 'ping-grid-grid'});
@@ -188,7 +282,7 @@ class PingGridDesklet extends Desklet.Desklet {
         });
 
         if (n === 0)
-            grid.add_actor(new St.Label({text: 'Sin sitios. Clic derecho → Configurar.', style_class: 'ping-grid-empty'}));
+            grid.add_actor(new St.Label({text: _('No sites. Right click → Configure.'), style_class: 'ping-grid-empty'}));
 
         box.add_actor(grid);
         this.setContent(box);
@@ -198,18 +292,12 @@ class PingGridDesklet extends Desklet.Desklet {
         let cell = new St.BoxLayout({style_class: 'ping-grid-cell', reactive: true, track_hover: true});
         let dot = new St.Bin({style_class: 'ping-grid-dot', y_align: St.Align.MIDDLE});
         let text = new St.BoxLayout({vertical: true});
-        let name = new St.Label({text: item.site.name || item.target.host || item.site.host, style_class: 'ping-grid-name'});
-        text.add_actor(name);
+        text.add_actor(new St.Label({text: item.site.name || item.target.host || item.site.host, style_class: 'ping-grid-name'}));
 
-        let host = null;
-        if (this.showHost) {
-            host = new St.Label({text: this._targetText(item), style_class: 'ping-grid-host'});
-            text.add_actor(host);
-        }
-        let latency = null;
-        if (this.showLatency) {
-            latency = new St.Label({text: '', style_class: 'ping-grid-latency'});
-        }
+        if (this.showHost)
+            text.add_actor(new St.Label({text: this._targetText(item), style_class: 'ping-grid-host'}));
+
+        let latency = this.showLatency ? new St.Label({text: '', style_class: 'ping-grid-latency'}) : null;
 
         cell.add(dot, {y_fill: false, y_align: St.Align.MIDDLE});
         cell.add(text, {expand: true, y_fill: false, y_align: St.Align.MIDDLE});
@@ -231,15 +319,20 @@ class PingGridDesklet extends Desklet.Desklet {
         let a = item.actors;
         if (!a)
             return;
+        this._useCatalog();
         a.dot.style_class = `ping-grid-dot ping-grid-${item.state}`;
         a.cell.style_class = `ping-grid-cell ping-grid-cell-${item.state}`;
-        if (a.latency)
-            a.latency.text = item.state === STATE_UP && item.latency !== null ? (item.latency < 1 ? "<1 ms" : `${item.latency} ms`)
-                : item.state === STATE_DOWN ? '✕' : '…';
+        if (a.latency) {
+            if (item.state === STATE_UP && item.latency !== null)
+                a.latency.text = item.latency < 1 ? '<1 ms' : `${item.latency} ms`;
+            else
+                a.latency.text = item.state === STATE_DOWN ? '✕' : '…';
+        }
 
-        let method = item.target.port ? `TCP ${item.target.port}` : 'ping ICMP';
-        let when = item.checkedAt ? item.checkedAt.format('%H:%M:%S') : '—';
-        a.tooltip.set_text(`${item.site.name || ''}\n${this._targetText(item)} (${method})\n${item.detail}\nÚltima comprobación: ${when}`);
+        let method = item.target.port ? _('TCP port %s').format(item.target.port) : _('ICMP ping');
+        let when = item.checkedAt ? item.checkedAt.format('%X') : '—';
+        a.tooltip.set_text(`${item.site.name || ''}\n${this._targetText(item)} (${method})\n` +
+            `${detailText(item.detail)}\n${_('Last check: %s').format(when)}`);
     }
 
     // ---- Comprobaciones ------------------------------------------------
@@ -275,10 +368,12 @@ class PingGridDesklet extends Desklet.Desklet {
         item.detail = detail;
         item.checkedAt = GLib.DateTime.new_now_local();
         this._paint(item);
+        this._useCatalog();
 
         if (this.notify && prev !== STATE_PENDING && prev !== item.state) {
             let name = item.site.name || this._targetText(item);
-            Main.notify(`${name}: ${ok ? 'en línea' : 'sin respuesta'}`, `${this._targetText(item)} — ${detail}`);
+            let title = (ok ? _('%s is online') : _('%s is not responding')).format(name);
+            Main.notify(title, `${this._targetText(item)} — ${detailText(detail)}`);
         }
     }
 
@@ -298,11 +393,13 @@ class PingGridDesklet extends Desklet.Desklet {
         let timeout = Math.max(1, this.timeout);
         let proc;
         try {
-            proc = Gio.Subprocess.new(
-                ['ping', '-n', '-c', '1', '-W', String(timeout), '-w', String(timeout + 1), '--', host],
-                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE);
+            // LC_ALL=C para poder leer "time=" en la salida sea cual sea el idioma
+            let launcher = new Gio.SubprocessLauncher({
+                flags: Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE});
+            launcher.setenv('LC_ALL', 'C', true);
+            proc = launcher.spawnv(['ping', '-n', '-c', '1', '-W', String(timeout), '-w', String(timeout + 1), '--', host]);
         } catch (e) {
-            done(false, null, `No se pudo lanzar ping: ${e.message}`);
+            done(false, null, () => _('Cannot run ping: %s').format(e.message));
             return;
         }
         proc.communicate_utf8_async(null, this._cancellable, (p, res) => {
@@ -310,16 +407,18 @@ class PingGridDesklet extends Desklet.Desklet {
             try {
                 [, out] = p.communicate_utf8_finish(res);
             } catch (e) {
-                done(false, null, e.message);
+                done(false, null, () => e.message);
                 return;
             }
             if (p.get_successful()) {
                 let m = /time[=<]([\d.]+)\s*ms/.exec(out || '');
                 let ms = m ? Math.round(parseFloat(m[1])) : null;
-                done(true, ms, 'Responde al ping');
+                done(true, ms, () => _('Replies to ping'));
             } else {
-                let lines = (out || '').trim().split('\n').filter(l => l && !l.startsWith('PING') && !l.startsWith('---'));
-                done(false, null, lines.length ? lines[lines.length - 1] : 'Sin respuesta al ping');
+                let lines = (out || '').trim().split('\n')
+                    .filter(l => l && !l.startsWith('PING') && !l.startsWith('---') && !/packets transmitted/.test(l));
+                let last = lines[lines.length - 1];
+                done(false, null, last ? () => last : () => _('No reply to ping'));
             }
         });
     }
@@ -332,9 +431,9 @@ class PingGridDesklet extends Desklet.Desklet {
                 let conn = c.connect_to_host_finish(res);
                 let ms = Math.round((GLib.get_monotonic_time() - start) / 1000);
                 conn.close_async(GLib.PRIORITY_LOW, null, null);
-                done(true, ms, `Puerto ${port} abierto`);
+                done(true, ms, () => _('Port %s is open').format(port));
             } catch (e) {
-                done(false, null, e.message);
+                done(false, null, () => e.message);
             }
         });
     }

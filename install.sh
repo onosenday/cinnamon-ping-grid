@@ -5,7 +5,8 @@
 set -euo pipefail
 
 UUID="ping-grid@onosenday"
-SRC="$(cd "$(dirname "$0")" && pwd)/$UUID"
+SRC="$(cd "$(dirname "$0")" && pwd)/$UUID/files/$UUID"
+LOCALE_DIR="$HOME/.local/share/locale"
 DEST_DIR="$HOME/.local/share/cinnamon/desklets"
 DEST="$DEST_DIR/$UUID"
 
@@ -26,4 +27,13 @@ if [[ -e "$DEST" && ! -L "$DEST" ]]; then
 fi
 ln -sfn "$SRC" "$DEST"
 echo "Instalado: $DEST -> $SRC"
+
+# Compila las traducciones como hace el instalador de Spices
+for po in "$SRC"/po/*.po; do
+    [[ -e "$po" ]] || continue
+    lang="$(basename "$po" .po)"
+    mkdir -p "$LOCALE_DIR/$lang/LC_MESSAGES"
+    msgfmt -c "$po" -o "$LOCALE_DIR/$lang/LC_MESSAGES/$UUID.mo"
+    echo "Traducción: $lang"
+done
 echo "Añádelo desde Desklets (cinnamon-settings desklets) o recarga si ya estaba: Alt+F2, r"

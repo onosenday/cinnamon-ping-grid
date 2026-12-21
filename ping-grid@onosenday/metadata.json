@@ -1,9 +1,0 @@
-{
-    "uuid": "ping-grid@onosenday",
-    "name": "Ping Grid",
-    "description": "Lista de sitios con su estado (ping ICMP o conexión TCP), en vertical, horizontal o rejilla.",
-    "version": "0.1.0",
-    "max-instances": "10",
-    "author": "onosenday",
-    "prevent-decorations": false
-}
